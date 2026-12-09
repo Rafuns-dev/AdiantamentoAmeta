@@ -270,6 +270,9 @@ function errorText(err: unknown): string {
     } catch {
       // não era JSON: usa a mensagem original
     }
+    if (/quota|resource-exhausted|free daily/i.test(message)) {
+      return 'limite diário gratuito de leituras do Firestore atingido. A cota reinicia à meia-noite (horário do Pacífico / 04h–05h de Brasília) ou pode ser ampliada fazendo upgrade do banco no Console do Firebase.';
+    }
     if (/permission|insufficient/i.test(message)) {
       return 'sem permissão (regras de segurança do Firebase negaram a operação)';
     }

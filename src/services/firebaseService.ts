@@ -5,9 +5,10 @@ import {
   updateDoc,
   deleteDoc,
   getDoc,
-    onSnapshot,
+  onSnapshot,
   query,
   orderBy,
+  limit,
   serverTimestamp,
   Timestamp,
   where,
@@ -497,18 +498,18 @@ export interface SubscribeCallbacks {
 export function subscribeTeamCollections(callbacks: SubscribeCallbacks): () => void {
   const unsubs: Array<() => void> = [];
   const isAdmin = callbacks.role === 'admin' || callbacks.role === 'financeiro';
-  const canReadTeamCollections =
-    isAdmin || callbacks.role === 'vistoria_nota' || callbacks.role === 'vistoria_ameta';
+  const canReadNotasAndCadastros = isAdmin || callbacks.role === 'vistoria_nota';
+  const canReadComprovantes = isAdmin || callbacks.role === 'vistoria_ameta';
 
   const fail = (name: string) => (err: unknown) => {
     console.error(`Falha ao ler "${name}" do Firestore:`, err);
     callbacks.onError(name, err);
   };
 
-  // Solicitações de adiantamento (todos os perfis internos)
+  // Solicitações de adiantamento (todos os perfis internos, limitado para preservar cota)
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'solicitacoes'), orderBy('createdAt', 'desc')),
+      query(collection(db, 'solicitacoes'), orderBy('createdAt', 'desc'), limit(250)),
       (snap) => {
         callbacks.onRequests(
           snap.docs.map((d) => {
@@ -525,30 +526,33 @@ export function subscribeTeamCollections(callbacks: SubscribeCallbacks): () => v
     )
   );
 
-  // Auditoria (todos os perfis internos)
-  unsubs.push(
-    onSnapshot(
-      query(collection(db, 'auditoria'), orderBy('criadoEm', 'desc')),
-      (snap) => {
-        callbacks.onAuditoria(
-          snap.docs.map((d) => {
-            const data = d.data();
-            return {
-              ...(data as Omit<AuditoriaEntry, 'id' | 'criadoEm'>),
-              id: d.id,
-              criadoEm: toIsoString(data.criadoEm),
-            };
-          })
-        );
-      },
-      fail('auditoria')
-    )
-  );
-
-  if (canReadTeamCollections) {
+  // Auditoria: apenas Administrador / Financeiro visualizam a tela de Auditoria
+  if (isAdmin) {
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'cadastros'), orderBy('criadoEm', 'desc')),
+        query(collection(db, 'auditoria'), orderBy('criadoEm', 'desc'), limit(150)),
+        (snap) => {
+          callbacks.onAuditoria(
+            snap.docs.map((d) => {
+              const data = d.data();
+              return {
+                ...(data as Omit<AuditoriaEntry, 'id' | 'criadoEm'>),
+                id: d.id,
+                criadoEm: toIsoString(data.criadoEm),
+              };
+            })
+          );
+        },
+        fail('auditoria')
+      )
+    );
+  }
+
+  // Cadastros e Notas Fiscais: apenas Coordenação/Financeiro e Vistoriador Externo (Notas)
+  if (canReadNotasAndCadastros) {
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'cadastros'), orderBy('criadoEm', 'desc'), limit(250)),
         (snap) => {
           callbacks.onCadastros(
             snap.docs.map((d) => {
@@ -568,7 +572,7 @@ export function subscribeTeamCollections(callbacks: SubscribeCallbacks): () => v
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'notas'), orderBy('criadoEm', 'desc')),
+        query(collection(db, 'notas'), orderBy('criadoEm', 'desc'), limit(250)),
         (snap) => {
           callbacks.onNotas(
             snap.docs.map((d) => {
@@ -585,10 +589,13 @@ export function subscribeTeamCollections(callbacks: SubscribeCallbacks): () => v
         fail('notas')
       )
     );
+  }
 
+  // Comprovantes: apenas Coordenação/Financeiro e Vistoriador AMETA
+  if (canReadComprovantes) {
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'comprovantes'), orderBy('criadoEm', 'desc')),
+        query(collection(db, 'comprovantes'), orderBy('criadoEm', 'desc'), limit(300)),
         (snap) => {
           callbacks.onComprovantes(
             snap.docs.map((d) => {
@@ -610,7 +617,7 @@ export function subscribeTeamCollections(callbacks: SubscribeCallbacks): () => v
   if (isAdmin) {
     unsubs.push(
       onSnapshot(
-        collection(db, 'usuarios'),
+        query(collection(db, 'usuarios'), limit(200)),
         (snap) => {
           callbacks.onUsers(
             snap.docs
